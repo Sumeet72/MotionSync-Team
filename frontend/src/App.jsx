@@ -43,7 +43,6 @@ function DumbbellIcon() {
 }
 
 function App() {
-  const [apiStatus, setApiStatus] = useState('Checking...');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
 
@@ -63,35 +62,6 @@ function App() {
         handleFullscreenChange
       );
     };
-  }, []);
-
-  async function checkBackend() {
-    setApiStatus('Checking...');
-
-    try {
-      const response = await fetch(
-        'http://127.0.0.1:8000/api/health'
-      );
-
-      if (!response.ok) {
-        throw new Error('Backend connection failed');
-      }
-
-      const data = await response.json();
-
-      setApiStatus(
-        data.status === 'ok'
-          ? 'Connected ✓'
-          : 'Unexpected response'
-      );
-    } catch (error) {
-      console.error('Backend error:', error);
-      setApiStatus('Not connected');
-    }
-  }
-
-  useEffect(() => {
-    checkBackend();
   }, []);
 
   async function toggleFullscreen() {
@@ -168,19 +138,7 @@ function App() {
             >
               Start Training ↗
             </a>
-
-            <button
-              className="button secondary"
-              onClick={checkBackend}
-            >
-              Check Backend
-            </button>
           </div>
-
-          <p className="status">
-            API Status:
-            <strong> {apiStatus}</strong>
-          </p>
         </div>
 
         <div className="hero-visual">

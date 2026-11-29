@@ -17,7 +17,7 @@ export default function PoseStudio({ onSessionSaved }) {
   const streamRef = useRef(null);
   const animationRef = useRef(null);
 
-  const selectedExerciseRef = useRef(EXERCISES.Yoga[0]);
+  const selectedExerciseRef = useRef(EXERCISES.Fitness[0]);
   const smoothedScreenRef = useRef(null);
   const smoothedWorldRef = useRef(null);
 
@@ -36,8 +36,8 @@ export default function PoseStudio({ onSessionSaved }) {
   const lastSpokenTimeRef = useRef(0);
   const lastSpokenCueRef = useRef("");
 
-  const [category, setCategory] = useState("Yoga");
-  const [selectedExercise, setSelectedExercise] = useState(EXERCISES.Yoga[0]);
+  const [category, setCategory] = useState("Fitness");
+  const [selectedExercise, setSelectedExercise] = useState(EXERCISES.Fitness[0]);
   const [cameraActive, setCameraActive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [landmarkCount, setLandmarkCount] = useState(0);
@@ -665,6 +665,13 @@ export default function PoseStudio({ onSessionSaved }) {
                   {jointAngle !== "--" ? "°" : ""}
                 </strong>
               </div>
+
+              {!isRepExercise && (
+                <div>
+                  <span>Rep Count</span>
+                  <strong>{repCount}</strong>
+                </div>
+              )}
 
               <div className="tracker-actions">
                 <button
