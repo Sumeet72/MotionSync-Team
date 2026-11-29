@@ -1,0 +1,144 @@
+import { useEffect, useState } from "react";
+
+const API_BASE = "http://127.0.0.1:8000/api";
+
+export default function SessionHistory({ refreshSignal }) {
+  const [sessions, setSessions] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const fetchHistory = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [sessionsRes, statsRes] = await Promise.all([
+        fetch(`${API_BASE}/sessions?limit=12`),
+        fetch(`${API_BASE}/stats`),
+      ]);
+
+      if (!sessionsRes.ok || !statsRes.ok) {
+        throw new Error("Unable to fetch workout history.");
+      }
+
+      const [sessionsData, statsData] = await Promise.all([
+        sessionsRes.json(),
+        statsRes.json(),
+      ]);
+
+      setSessions(sessionsData);
+      setStats(statsData);
+    } catch (err) {
+      console.error("History fetch error:", err);
+      setError("Connect the FastAPI backend to track and view saved workouts.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchHistory();
+  }, [refreshSignal]);
+
+  const handleDelete = async (id) => {
+    try {
+      const res = await fetch(`${API_BASE}/sessions/${id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        fetchHistory();
+      }
+    } catch (err) {
+      console.error("Delete session error:", err);
+    }
+  };
+
+  return (
+    <section className="history-section" id="progress">
+      <div className="history-header">
+        <div>
+          <span className="eyebrow">WORKOUT PERSISTENCE & ANALYTICS</span>
+          <h2>Progress & Recent Sessions</h2>
+        </div>
+
+        <button
+          type="button"
+          className="button secondary refresh-history-button"
+          onClick={fetchHistory}
+          disabled={loading}
+        >
+          {loading ? "Refreshing..." : "↻ Refresh"}
+        </button>
+      </div>
+
+      {error && <p className="history-notice">{error}</p>}
+
+      {stats && (
+        <div className="stats-overview-grid">
+          <div className="stat-overview-card">
+            <span>TOTAL WORKOUTS</span>
+            <strong>{stats.total_sessions}</strong>
+          </div>
+          <div className="stat-overview-card">
+            <span>TOTAL REPS</span>
+            <strong>{stats.total_reps}</strong>
+          </div>
+          <div className="stat-overview-card">
+            <span>TOTAL HOLD TIME</span>
+            <strong>{stats.total_hold_seconds}s</strong>
+          </div>
+          <div className="stat-overview-card">
+            <span>AVG FORM SCORE</span>
+            <strong>{stats.average_form_score}%</strong>
+          </div>
+        </div>
+      )}
+
+      {!error && sessions.length === 0 && !loading && (
+        <div className="history-empty">
+          <p>
+            No saved sessions yet. Complete a workout in Motion Studio above and click{" "}
+            <strong>Save Session</strong>.
+          </p>
+        </div>
+      )}
+
+      {sessions.length > 0 && (
+        <div className="session-list">
+          {sessions.map((session) => (
+            <article className="session-card" key={session.id}>
+              <div className="session-card-top">
+                <div>
+                  <span className="session-category">{session.category}</span>
+                  <h3>{session.exercise_name}</h3>
+                </div>
+                <span className="session-score-badge">
+                  {session.avg_form_score}% Form
+                </span>
+              </div>
+
+              <p className="session-summary">{session.feedback_summary}</p>
+
+              <div className="session-card-footer">
+                <span>
+                  {session.reps > 0
+                    ? `${session.reps} reps`
+                    : `${session.hold_seconds}s hold`}{" "}
+                  • {session.duration_seconds}s total •{" "}
+                  {new Date(session.created_at).toLocaleString()}
+                </span>
+                <button
+                  type="button"
+                  className="delete-session-button"
+                  onClick={() => handleDelete(session.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

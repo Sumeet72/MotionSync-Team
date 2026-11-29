@@ -1,96 +1,40 @@
 import { useEffect, useRef, useState } from "react";
 import { FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
+import {
+  CONNECTIONS,
+  EXERCISES,
+  evaluateExerciseForm,
+  isVisible,
+  smoothLandmarks,
+} from "../utils/poseAnalysis";
 
-const EXERCISES = {
-  Yoga: [
-    {
-      name: "Mountain Pose",
-      emoji: "🧍",
-      description: "Improve balance and standing posture.",
-      instructions: "Stand straight, keep your feet together and relax your shoulders.",
-    },
-    {
-      name: "Tree Pose",
-      emoji: "🌳",
-      description: "Improve balance and stability.",
-      instructions: "Stand on one leg and place the other foot against your inner thigh.",
-    },
-    {
-      name: "Warrior II",
-      emoji: "⚔️",
-      description: "Build strength and improve flexibility.",
-      instructions: "Spread your legs, bend your front knee and extend both arms.",
-    },
-    {
-      name: "Chair Pose",
-      emoji: "🪑",
-      description: "Strengthen your legs and core.",
-      instructions: "Bend your knees as if sitting on a chair and raise your arms.",
-    },
-  ],
-  Fitness: [
-    {
-      name: "Squats",
-      emoji: "🏋️",
-      description: "Strengthen your legs and glutes.",
-      instructions: "Keep your back straight and lower your hips as if sitting down.",
-    },
-    {
-      name: "Lunges",
-      emoji: "🦵",
-      description: "Improve leg strength and balance.",
-      instructions: "Step forward, bend both knees and keep your upper body straight.",
-    },
-    {
-      name: "Bicep Curls",
-      emoji: "💪",
-      description: "Train your arm muscles.",
-      instructions: "Keep your elbows close to your body and curl your forearms upward.",
-    },
-    {
-      name: "Side Stretch",
-      emoji: "🙆",
-      description: "Improve flexibility.",
-      instructions: "Raise one arm and gently bend your upper body to the opposite side.",
-    },
-  ],
-};
+const API_BASE = "http://127.0.0.1:8000/api";
 
-const CONNECTIONS = [
-  [0, 1], [1, 2], [2, 3], [3, 7],
-  [0, 4], [4, 5], [5, 6], [6, 8],
-  [9, 10], [11, 12],
-  [11, 13], [13, 15], [15, 17], [15, 19], [15, 21],
-  [12, 14], [14, 16], [16, 18], [16, 20], [16, 22],
-  [11, 23], [12, 24], [23, 24],
-  [23, 25], [25, 27], [27, 29], [27, 31],
-  [24, 26], [26, 28], [28, 30], [28, 32],
-];
-
-function calculateAngle(a, b, c) {
-  const radians =
-    Math.atan2(c.y - b.y, c.x - b.x) -
-    Math.atan2(a.y - b.y, a.x - b.x);
-
-  let angle = Math.abs((radians * 180) / Math.PI);
-
-  if (angle > 180) {
-    angle = 360 - angle;
-  }
-
-  return Math.round(angle);
-}
-
-export default function PoseStudio() {
+export default function PoseStudio({ onSessionSaved }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const landmarkerRef = useRef(null);
   const streamRef = useRef(null);
   const animationRef = useRef(null);
 
+  const selectedExerciseRef = useRef(EXERCISES.Yoga[0]);
+  const smoothedScreenRef = useRef(null);
+  const smoothedWorldRef = useRef(null);
+
   const repRef = useRef(0);
   const phaseRef = useRef("UP");
   const lastRepTimeRef = useRef(0);
+
+  const holdMsRef = useRef(0);
+  const lastHoldTickRef = useRef(null);
+
+  const sessionStartRef = useRef(null);
+  const scoreSumRef = useRef(0);
+  const scoreCountRef = useRef(0);
+
+  const voiceEnabledRef = useRef(false);
+  const lastSpokenTimeRef = useRef(0);
+  const lastSpokenCueRef = useRef("");
 
   const [category, setCategory] = useState("Yoga");
   const [selectedExercise, setSelectedExercise] = useState(EXERCISES.Yoga[0]);
@@ -99,22 +43,64 @@ export default function PoseStudio() {
   const [landmarkCount, setLandmarkCount] = useState(0);
   const [status, setStatus] = useState("Camera is inactive");
   const [error, setError] = useState("");
+
   const [repCount, setRepCount] = useState(0);
+  const [holdSeconds, setHoldSeconds] = useState(0);
   const [phase, setPhase] = useState("Ready");
   const [jointAngle, setJointAngle] = useState("--");
+  const [formScore, setFormScore] = useState(0);
+  const [formStatus, setFormStatus] = useState("waiting");
+  const [coachingCue, setCoachingCue] = useState(
+    "Activate the camera to receive live posture feedback."
+  );
 
-  const resetCounter = () => {
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
+
+  useEffect(() => {
+    selectedExerciseRef.current = selectedExercise;
+  }, [selectedExercise]);
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+    if (!voiceEnabled && typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, [voiceEnabled]);
+
+  const resetTracker = () => {
     repRef.current = 0;
     phaseRef.current = "UP";
     lastRepTimeRef.current = 0;
 
+    holdMsRef.current = 0;
+    lastHoldTickRef.current = null;
+
+    scoreSumRef.current = 0;
+    scoreCountRef.current = 0;
+    sessionStartRef.current = cameraActive ? Date.now() : null;
+
+    smoothedScreenRef.current = null;
+    smoothedWorldRef.current = null;
+
     setRepCount(0);
+    setHoldSeconds(0);
     setPhase("Ready");
     setJointAngle("--");
+    setFormScore(0);
+    setFormStatus("waiting");
+    setSaveMessage("");
+    setCoachingCue(
+      cameraActive
+        ? "Position yourself in frame to begin tracking."
+        : "Activate the camera to receive live posture feedback."
+    );
   };
 
   useEffect(() => {
-    resetCounter();
+    resetTracker();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedExercise]);
 
   useEffect(() => {
@@ -128,6 +114,10 @@ export default function PoseStudio() {
       if (landmarkerRef.current) {
         landmarkerRef.current.close();
       }
+
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
 
@@ -136,7 +126,129 @@ export default function PoseStudio() {
     setSelectedExercise(EXERCISES[newCategory][0]);
   };
 
-  const drawPose = (landmarks) => {
+  const maybeSpeakCue = (cue, currentStatus) => {
+    if (
+      !voiceEnabledRef.current ||
+      currentStatus === "waiting" ||
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window)
+    ) {
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastSpokenTimeRef.current;
+    if (elapsed < 4000) return;
+    if (cue === lastSpokenCueRef.current && elapsed < 9000) return;
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(cue);
+    utterance.rate = 1.02;
+    utterance.pitch = 1.0;
+    window.speechSynthesis.speak(utterance);
+
+    lastSpokenTimeRef.current = now;
+    lastSpokenCueRef.current = cue;
+  };
+
+  /**
+   * Update repetition counter or good-form hold timer based on evaluated joint angles.
+   * Logic:  Hold exercises accumulate time while formScore >= 70; rep exercises use a
+   *         two-threshold hysteresis state machine (UP <-> DOWN) with a 700ms debounce.
+   * Input:  exercise (object), evalResult ({ primaryAngle, formScore, status, cue })
+   */
+  const updateWorkoutMetrics = (exercise, evalResult) => {
+    const { primaryAngle, formScore: score, status: currentStatus, cue } = evalResult;
+
+    setFormScore(score);
+    setFormStatus(currentStatus);
+    setCoachingCue(cue);
+    maybeSpeakCue(cue, currentStatus);
+
+    if (currentStatus !== "waiting") {
+      scoreSumRef.current += score;
+      scoreCountRef.current += 1;
+    }
+
+    if (primaryAngle !== null) {
+      setJointAngle(primaryAngle);
+    }
+
+    const nowMs = performance.now();
+
+    if (exercise.mode === "hold") {
+      if (currentStatus === "good" && score >= 70) {
+        if (lastHoldTickRef.current !== null) {
+          holdMsRef.current += Math.min(250, nowMs - lastHoldTickRef.current);
+          const nextSeconds = Math.floor(holdMsRef.current / 1000);
+          setHoldSeconds(nextSeconds);
+        }
+        lastHoldTickRef.current = nowMs;
+        setPhase("Holding");
+      } else {
+        lastHoldTickRef.current = null;
+        setPhase(currentStatus === "waiting" ? "Waiting" : "Adjusting");
+      }
+      return;
+    }
+
+    if (primaryAngle === null) return;
+
+    const now = Date.now();
+    if (exercise.name === "Bicep Curls") {
+      if (primaryAngle < 65 && phaseRef.current === "UP") {
+        phaseRef.current = "DOWN";
+        setPhase("Contracted");
+      } else if (primaryAngle > 150 && phaseRef.current === "DOWN") {
+        if (now - lastRepTimeRef.current > 700) {
+          repRef.current += 1;
+          setRepCount(repRef.current);
+          lastRepTimeRef.current = now;
+        }
+        phaseRef.current = "UP";
+        setPhase("Extended");
+      }
+    } else if (exercise.name === "Shoulder Press") {
+      if (primaryAngle > 155 && phaseRef.current === "UP") {
+        phaseRef.current = "DOWN";
+        setPhase("Pressed");
+      } else if (primaryAngle < 105 && phaseRef.current === "DOWN") {
+        if (now - lastRepTimeRef.current > 700) {
+          repRef.current += 1;
+          setRepCount(repRef.current);
+          lastRepTimeRef.current = now;
+        }
+        phaseRef.current = "UP";
+        setPhase("Lowered");
+      }
+    } else {
+      const downThreshold =
+        exercise.name === "Lunges"
+          ? 105
+          : exercise.name === "Push-ups"
+          ? 95
+          : 100;
+      if (primaryAngle < downThreshold && phaseRef.current === "UP") {
+        phaseRef.current = "DOWN";
+        setPhase("Down");
+      } else if (primaryAngle > 155 && phaseRef.current === "DOWN") {
+        if (now - lastRepTimeRef.current > 700) {
+          repRef.current += 1;
+          setRepCount(repRef.current);
+          lastRepTimeRef.current = now;
+        }
+        phaseRef.current = "UP";
+        setPhase("Up");
+      }
+    }
+  };
+
+  /**
+   * Smooth detected 33 landmarks, render the color-coded skeleton onto the canvas,
+   * and trigger form evaluation & rep/hold tracking.
+   * Input:  landmarks (2D normalized array), worldLandmarks (3D metric array)
+   */
+  const drawPose = (landmarks, worldLandmarks) => {
     const canvas = canvasRef.current;
     const video = videoRef.current;
 
@@ -149,28 +261,50 @@ export default function PoseStudio() {
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    if (!landmarks || landmarks.length === 0) {
+    if (!landmarks || landmarks.length === 0 || !landmarks[0]?.length) {
       setLandmarkCount(0);
+      setFormStatus("waiting");
+      setFormScore(0);
+      setCoachingCue("No person detected. Step into the camera view.");
       return;
     }
 
-    setLandmarkCount(landmarks.length);
+    const smoothedScreen = smoothLandmarks(smoothedScreenRef.current, landmarks[0], 0.45);
+    smoothedScreenRef.current = smoothedScreen;
 
-    const points = landmarks[0];
+    const hasWorld = Boolean(worldLandmarks && worldLandmarks[0]?.length === smoothedScreen.length);
+    let anglePoints = smoothedScreen;
+    if (hasWorld) {
+      const smoothedWorld = smoothLandmarks(smoothedWorldRef.current, worldLandmarks[0], 0.45);
+      smoothedWorldRef.current = smoothedWorld;
+      anglePoints = smoothedWorld;
+    }
+
+    setLandmarkCount(smoothedScreen.length);
+
+    const activeExercise = selectedExerciseRef.current;
+    const evalResult = evaluateExerciseForm(
+      activeExercise.name,
+      anglePoints,
+      smoothedScreen,
+      hasWorld
+    );
+
+    const skeletonColor =
+      evalResult.status === "good"
+        ? "#5eead4"
+        : evalResult.status === "adjust"
+        ? "#fbbf24"
+        : "#d68bff";
 
     ctx.lineWidth = 4;
-    ctx.strokeStyle = "#d68bff";
+    ctx.strokeStyle = skeletonColor;
 
     CONNECTIONS.forEach(([start, end]) => {
-      const first = points[start];
-      const second = points[end];
+      const first = smoothedScreen[start];
+      const second = smoothedScreen[end];
 
-      if (
-        first &&
-        second &&
-        (first.visibility ?? 1) > 0.3 &&
-        (second.visibility ?? 1) > 0.3
-      ) {
+      if (isVisible(first, 0.3) && isVisible(second, 0.3)) {
         ctx.beginPath();
         ctx.moveTo(first.x * canvas.width, first.y * canvas.height);
         ctx.lineTo(second.x * canvas.width, second.y * canvas.height);
@@ -178,8 +312,8 @@ export default function PoseStudio() {
       }
     });
 
-    points.forEach((point) => {
-      if ((point.visibility ?? 1) > 0.3) {
+    smoothedScreen.forEach((point) => {
+      if (isVisible(point, 0.3)) {
         ctx.beginPath();
         ctx.arc(
           point.x * canvas.width,
@@ -188,92 +322,12 @@ export default function PoseStudio() {
           0,
           2 * Math.PI
         );
-
-        ctx.fillStyle = "#ff83c8";
+        ctx.fillStyle = evalResult.status === "good" ? "#67e8f9" : "#ff83c8";
         ctx.fill();
       }
     });
 
-    trackRepetitions(points);
-  };
-
-  const trackRepetitions = (points) => {
-    let angle = null;
-
-    const visible = (index) =>
-      points[index] && (points[index].visibility ?? 1) > 0.5;
-
-    if (selectedExercise.name === "Squats") {
-      if (visible(23) && visible(25) && visible(27)) {
-        angle = calculateAngle(points[23], points[25], points[27]);
-      }
-    }
-
-    if (selectedExercise.name === "Lunges") {
-      const leftVisible = visible(23) && visible(25) && visible(27);
-      const rightVisible = visible(24) && visible(26) && visible(28);
-
-      if (leftVisible && rightVisible) {
-        const leftAngle = calculateAngle(points[23], points[25], points[27]);
-        const rightAngle = calculateAngle(points[24], points[26], points[28]);
-        angle = Math.min(leftAngle, rightAngle);
-      } else if (leftVisible) {
-        angle = calculateAngle(points[23], points[25], points[27]);
-      } else if (rightVisible) {
-        angle = calculateAngle(points[24], points[26], points[28]);
-      }
-    }
-
-    if (selectedExercise.name === "Bicep Curls") {
-      const leftVisible = visible(11) && visible(13) && visible(15);
-      const rightVisible = visible(12) && visible(14) && visible(16);
-
-      if (leftVisible && rightVisible) {
-        const leftAngle = calculateAngle(points[11], points[13], points[15]);
-        const rightAngle = calculateAngle(points[12], points[14], points[16]);
-        angle = Math.min(leftAngle, rightAngle);
-      } else if (leftVisible) {
-        angle = calculateAngle(points[11], points[13], points[15]);
-      } else if (rightVisible) {
-        angle = calculateAngle(points[12], points[14], points[16]);
-      }
-    }
-
-    if (angle === null) return;
-
-    setJointAngle(angle);
-
-    const now = Date.now();
-
-    if (selectedExercise.name === "Bicep Curls") {
-      if (angle < 65 && phaseRef.current === "UP") {
-        phaseRef.current = "DOWN";
-        setPhase("Contracted");
-      } else if (angle > 150 && phaseRef.current === "DOWN") {
-        if (now - lastRepTimeRef.current > 700) {
-          repRef.current += 1;
-          setRepCount(repRef.current);
-          lastRepTimeRef.current = now;
-        }
-
-        phaseRef.current = "UP";
-        setPhase("Extended");
-      }
-    } else {
-      if (angle < 100 && phaseRef.current === "UP") {
-        phaseRef.current = "DOWN";
-        setPhase("Down");
-      } else if (angle > 155 && phaseRef.current === "DOWN") {
-        if (now - lastRepTimeRef.current > 700) {
-          repRef.current += 1;
-          setRepCount(repRef.current);
-          lastRepTimeRef.current = now;
-        }
-
-        phaseRef.current = "UP";
-        setPhase("Up");
-      }
-    }
+    updateWorkoutMetrics(activeExercise, evalResult);
   };
 
   const detectPose = () => {
@@ -283,12 +337,8 @@ export default function PoseStudio() {
     if (!video || !landmarker) return;
 
     if (video.readyState >= 2) {
-      const results = landmarker.detectForVideo(
-        video,
-        performance.now()
-      );
-
-      drawPose(results.landmarks);
+      const results = landmarker.detectForVideo(video, performance.now());
+      drawPose(results.landmarks, results.worldLandmarks);
     }
 
     animationRef.current = requestAnimationFrame(detectPose);
@@ -299,34 +349,31 @@ export default function PoseStudio() {
       setError("");
       setLoading(true);
       setStatus("Starting camera...");
-      resetCounter();
+      resetTracker();
 
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Camera access is not supported by this browser.");
       }
 
       if (!landmarkerRef.current) {
-        setStatus("Loading AI pose detection...");
+        setStatus("Loading pose detection...");
 
         const vision = await FilesetResolver.forVisionTasks(
           "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
         );
 
-        landmarkerRef.current = await PoseLandmarker.createFromOptions(
-          vision,
-          {
-            baseOptions: {
-              modelAssetPath:
-                "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
-              delegate: "CPU",
-            },
-            runningMode: "VIDEO",
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.3,
-            minPosePresenceConfidence: 0.3,
-            minTrackingConfidence: 0.3,
-          }
-        );
+        landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            delegate: "CPU",
+          },
+          runningMode: "VIDEO",
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.3,
+          minPosePresenceConfidence: 0.3,
+          minTrackingConfidence: 0.3,
+        });
       }
 
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -349,8 +396,10 @@ export default function PoseStudio() {
 
       await video.play();
 
+      sessionStartRef.current = Date.now();
       setCameraActive(true);
-      setStatus("AI camera is active");
+      setStatus("Camera is active");
+      setCoachingCue("Camera active — perform your movement in frame.");
 
       animationRef.current = requestAnimationFrame(detectPose);
     } catch (err) {
@@ -379,23 +428,71 @@ export default function PoseStudio() {
       ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     }
 
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    lastHoldTickRef.current = null;
     setCameraActive(false);
     setLandmarkCount(0);
     setStatus("Camera is inactive");
     setPhase("Ready");
     setJointAngle("--");
+    setFormStatus("waiting");
   };
 
-  const isRepExercise = ["Squats", "Lunges", "Bicep Curls"].includes(
-    selectedExercise.name
-  );
+  const saveWorkoutSession = async () => {
+    const avgScore =
+      scoreCountRef.current > 0
+        ? Math.round(scoreSumRef.current / scoreCountRef.current)
+        : formScore;
+    const durationSeconds = sessionStartRef.current
+      ? Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 1000))
+      : Math.max(holdSeconds, repCount * 2, 1);
+
+    setSaving(true);
+    setSaveMessage("");
+
+    try {
+      const response = await fetch(`${API_BASE}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category,
+          exercise_name: selectedExercise.name,
+          reps: selectedExercise.mode === "reps" ? repCount : 0,
+          hold_seconds: selectedExercise.mode === "hold" ? holdSeconds : 0,
+          avg_form_score: avgScore,
+          duration_seconds: durationSeconds,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not save session to backend.");
+      }
+
+      const saved = await response.json();
+      setSaveMessage("Workout session saved!");
+      onSessionSaved?.(saved);
+    } catch (err) {
+      console.error("Save error:", err);
+      setSaveMessage("Backend offline — start FastAPI to save sessions.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isRepExercise = selectedExercise.mode === "reps";
+  const canSave = repCount > 0 || holdSeconds > 0 || scoreCountRef.current > 0;
 
   return (
     <section className="pose-studio" id="studio">
       <div className="studio-heading">
-        <span className="section-label">YOUR PERSONAL AI TRAINER</span>
-        <h2>Motion <span>Studio</span></h2>
-        <p>Select an exercise and let AI track your body movements.</p>
+        <span className="section-label">YOUR PERSONAL TRAINER</span>
+        <h2>
+          Motion <span>Studio</span>
+        </h2>
+        <p>Select an exercise and track your body movements and posture form.</p>
       </div>
 
       <div className="exercise-selection">
@@ -419,22 +516,25 @@ export default function PoseStudio() {
               key={exercise.name}
               className={`exercise-card ${
                 selectedExercise.name === exercise.name
-                  ? "selected-exercise"
+                  ? "selected selected-exercise"
                   : ""
               }`}
               onClick={() => setSelectedExercise(exercise)}
             >
-              <span className="exercise-emoji">{exercise.emoji}</span>
-              <strong>{exercise.name}</strong>
-              <small>{exercise.description}</small>
+              <span className="exercise-icon">{exercise.emoji}</span>
+              <strong className="exercise-name">{exercise.name}</strong>
+              <small className="exercise-subtitle">{exercise.description}</small>
             </button>
           ))}
         </div>
 
-        <div className="selected-exercise-info">
-          <span>SELECTED EXERCISE</span>
-          <h3>{selectedExercise.emoji} {selectedExercise.name}</h3>
+        <div className="selected-exercise selected-exercise-info">
+          <span className="rep-label">SELECTED EXERCISE</span>
+          <h3>
+            {selectedExercise.emoji} {selectedExercise.name}
+          </h3>
           <p>{selectedExercise.instructions}</p>
+          <p className="exercise-duration">{selectedExercise.targetHint}</p>
         </div>
       </div>
 
@@ -442,7 +542,7 @@ export default function PoseStudio() {
         <div className="camera-header">
           <div>
             <h3>Live Pose Detection</h3>
-            <p>Position yourself in front of your camera.</p>
+            <p>Position yourself in front of your camera for 33-point tracking.</p>
           </div>
 
           <span className={`camera-status ${cameraActive ? "online" : ""}`}>
@@ -483,21 +583,46 @@ export default function PoseStudio() {
               onClick={startCamera}
               disabled={loading}
             >
-              {loading ? "Starting..." : "▶ Activate AI Camera"}
+              {loading ? "Starting..." : "▶ Activate Camera"}
             </button>
           ) : (
             <button className="stop-button" onClick={stopCamera}>
               ■ Stop Camera
             </button>
           )}
+
+          <button
+            type="button"
+            className={`voice-toggle-button ${voiceEnabled ? "enabled" : ""}`}
+            onClick={() => setVoiceEnabled((prev) => !prev)}
+          >
+            {voiceEnabled ? "🔊 Voice Coach: ON" : "🔇 Voice Coach: OFF"}
+          </button>
         </div>
 
         <p className="camera-message">{status}</p>
         {error && <p className="camera-error">{error}</p>}
 
+        <div className={`form-feedback-banner ${formStatus}`}>
+          <div>
+            <span className="feedback-tag">
+              {formStatus === "good"
+                ? "✓ GOOD FORM"
+                : formStatus === "adjust"
+                ? "! ADJUST FORM"
+                : "• READY"}
+            </span>
+            <p className="feedback-cue">{coachingCue}</p>
+          </div>
+          <div className="feedback-score-pill">
+            <strong>{formScore}%</strong>
+            <span>FORM SCORE</span>
+          </div>
+        </div>
+
         <div className="pose-stats">
           <div className="pose-stat">
-            <span>AI STATUS</span>
+            <span>TRACKER STATUS</span>
             <strong>{cameraActive ? "Active" : "Inactive"}</strong>
           </div>
 
@@ -516,43 +641,52 @@ export default function PoseStudio() {
           <div className="rep-counter-heading">
             <div>
               <span className="rep-label">WORKOUT TRACKER</span>
-              <h3>{isRepExercise ? "Repetition Counter" : "Pose Tracker"}</h3>
+              <h3>{isRepExercise ? "Repetition Counter" : "Yoga & Hold Tracker"}</h3>
             </div>
-            <span className="rep-icon">⚡</span>
+            <span className="rep-icon">{isRepExercise ? "⚡" : "🧘"}</span>
           </div>
 
-          {isRepExercise ? (
-            <div className="rep-counter-content">
-              <div className="rep-number">
-                <strong>{repCount}</strong>
-                <span>REPS</span>
+          <div className="rep-counter-content">
+            <div className="rep-number">
+              <strong>{isRepExercise ? repCount : holdSeconds}</strong>
+              <span>{isRepExercise ? "REPS" : "SEC HOLD"}</span>
+            </div>
+
+            <div className="rep-details">
+              <div>
+                <span>Movement / Form</span>
+                <strong>{phase}</strong>
               </div>
 
-              <div className="rep-details">
-                <div>
-                  <span>Movement</span>
-                  <strong>{phase}</strong>
-                </div>
+              <div>
+                <span>Joint Angle</span>
+                <strong>
+                  {jointAngle}
+                  {jointAngle !== "--" ? "°" : ""}
+                </strong>
+              </div>
 
-                <div>
-                  <span>Joint Angle</span>
-                  <strong>{jointAngle}{jointAngle !== "--" ? "°" : ""}</strong>
-                </div>
-
-                <button className="reset-reps-button" onClick={resetCounter}>
-                  ↻ Reset Counter
+              <div className="tracker-actions">
+                <button
+                  type="button"
+                  className="reset-reps-button"
+                  onClick={resetTracker}
+                >
+                  ↻ Reset
+                </button>
+                <button
+                  type="button"
+                  className="save-session-button"
+                  onClick={saveWorkoutSession}
+                  disabled={saving || !canSave}
+                >
+                  {saving ? "Saving..." : "💾 Save Session"}
                 </button>
               </div>
+
+              {saveMessage && <span className="save-feedback">{saveMessage}</span>}
             </div>
-          ) : (
-            <div className="pose-tracker-message">
-              <span>🧘</span>
-              <p>
-                Rep counting is not needed for this yoga exercise.
-                Your body landmarks are being tracked instead.
-              </p>
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </section>

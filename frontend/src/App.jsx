@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import PoseStudio from './components/PoseStudio';
+import SessionHistory from './components/SessionHistory';
 
 const features = [
   {
@@ -10,7 +11,7 @@ const features = [
   },
   {
     number: '02',
-    title: 'AI Form Analysis',
+    title: 'Real-Time Form Analysis',
     text: 'Evaluate joint alignment and identify incorrect movements.',
     icon: '◎',
   },
@@ -22,9 +23,29 @@ const features = [
   },
 ];
 
+function DumbbellIcon() {
+  return (
+    <svg
+      width="68"
+      height="68"
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-label="Dumbbell"
+    >
+      <rect x="6" y="20" width="7" height="24" rx="3" fill="white" />
+      <rect x="15" y="14" width="8" height="36" rx="3.5" fill="white" />
+      <rect x="23" y="28" width="18" height="8" rx="3" fill="white" />
+      <rect x="41" y="14" width="8" height="36" rx="3.5" fill="white" />
+      <rect x="51" y="20" width="7" height="24" rx="3" fill="white" />
+    </svg>
+  );
+}
+
 function App() {
-  const [apiStatus, setApiStatus] = useState('Not checked');
+  const [apiStatus, setApiStatus] = useState('Checking...');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -69,6 +90,10 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    checkBackend();
+  }, []);
+
   async function toggleFullscreen() {
     try {
       if (!document.fullscreenElement) {
@@ -88,10 +113,18 @@ function App() {
       <nav className="nav">
         <a className="brand" href="#">
           <span className="brand-mark">M</span>
-          MotionSync<span>AI</span>
+          Motion<span>Sync</span>
         </a>
 
         <div className="nav-actions">
+          <a href="#live-studio" className="nav-link">
+            Studio
+          </a>
+
+          <a href="#progress" className="nav-link">
+            Progress
+          </a>
+
           <a href="#how-it-works" className="nav-link">
             How it works
           </a>
@@ -112,7 +145,7 @@ function App() {
         <div className="hero-content">
           <div className="eyebrow">
             <span className="pulse"></span>
-            YOUR PERSONAL AI FITNESS COACH
+            YOUR PERSONAL FITNESS & POSTURE COACH
           </div>
 
           <h1>
@@ -123,9 +156,9 @@ function App() {
 
           <p className="hero-copy">
             Experience intelligent movement tracking and
-            real-time posture analysis with MotionSyncAI.
+            real-time posture analysis with MotionSync.
             Improve your yoga and exercise techniques with
-            the assistance of artificial intelligence.
+            guided visual and voice feedback.
           </p>
 
           <div className="hero-actions">
@@ -156,7 +189,7 @@ function App() {
           <div className="glow-circle circle-three"></div>
 
           <div className="hero-orbit">
-            <span>AI</span>
+            <DumbbellIcon />
           </div>
         </div>
       </section>
@@ -168,7 +201,7 @@ function App() {
       >
         <div className="section-intro">
           <span className="eyebrow">
-            REAL-TIME AI TECHNOLOGY
+            REAL-TIME POSTURE TECHNOLOGY
           </span>
 
           <h2>Motion Studio</h2>
@@ -178,8 +211,13 @@ function App() {
           </p>
         </div>
 
-        <PoseStudio />
+        <PoseStudio
+          onSessionSaved={() => setHistoryRefresh((prev) => prev + 1)}
+        />
       </section>
+
+      {/* WORKOUT HISTORY & STATS */}
+      <SessionHistory refreshSignal={historyRefresh} />
 
       {/* FEATURES */}
       <section
@@ -196,7 +234,7 @@ function App() {
           </h2>
 
           <p>
-            Intelligent technology that helps you move better.
+            Smart movement technology that helps you move better.
           </p>
         </div>
 
@@ -225,11 +263,11 @@ function App() {
       {/* FOOTER */}
       <footer>
         <span className="footer-brand">
-          MotionSyncAI
+          MotionSync
         </span>
 
         <span>
-          AI-Powered Movement Intelligence
+          Smart Movement Intelligence — Educational fitness aid, not a medical device.
         </span>
       </footer>
 

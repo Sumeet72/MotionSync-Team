@@ -5,6 +5,9 @@ __pycache__/
 venv/
 .env
 .pytest_cache/
+*.db
+*.sqlite3
+deliverables/
 
 # Node
 node_modules/
